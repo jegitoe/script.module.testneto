@@ -1,0 +1,18 @@
+# Python bytecode
+__pycache__/
+*.pyc
+*.pyo
+
+# Editor / OS
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+# Local agent guidance — not for downstream installs
+CLAUDE.md
+
+# Local runtime artifacts that Kodi creates in profile dirs (should never
+# end up in source, but excluded defensively)
+*.db
+*.log
