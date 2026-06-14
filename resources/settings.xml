@@ -10,17 +10,24 @@
     <setting type="action" label="Disable All Torrent Providers" visible="false" action="RunPlugin(plugin://script.module.testneto/?action=toggleAllTorrent&amp;setting=false)" />
     <setting type="action" label="Enable Only Pack Capable Torrent Providers" visible="false" action="RunPlugin(plugin://script.module.testneto/?action=toggleAllPackTorrent)" />
     <setting type="action" label="[COLOR firebrick]-- torrent scraper Info --[/COLOR]" visible="false" action="RunPlugin(plugin://script.module.testneto/?action=ShowHelp&amp;name=torrentInfo)" />
+    <setting label="Cloudflare Bypass" type="lsep" />
+    <setting id="flaresolverr.url" type="text" label="FlareSolverr URL (e.g. http://localhost:8191)" default="" />
     <setting label="Websites" type="lsep" />
     <setting id="provider.1337x" type="bool" label="$NUMBER[1337]X" default="false" />
+    <setting id="provider.anidex" type="bool" label="ANIDEX (Anime)" default="false" />
     <setting id="provider.bitsearch" type="bool" label="BITSEARCH (Pack capable)" default="false" />
     <setting id="provider.eztv" type="bool" label="EZTV (Pack capable/Shows only)" default="false" />
+    <setting id="provider.glotorrents" type="bool" label="GLOTORRENTS" default="false" />
     <setting id="provider.kickass2" type="bool" label="KICKASS2 (Pack capable)" default="false" />
     <setting id="provider.knaben" type="bool" label="KNABEN" default="false" />
+    <setting id="provider.limetorrents" type="bool" label="LIMETORRENTS" default="false" />
     <setting id="provider.nyaa" type="bool" label="NYAA" default="false" />
     <setting id="provider.piratebay" type="bool" label="PIRATEBAY (Pack capable)" default="true" />
     <setting id="provider.rutor" type="bool" label="RUTOR (Pack capable)" default="false" />
+    <setting id="provider.tokyotosho" type="bool" label="TOKYOTOSHO (Anime)" default="false" />
     <setting id="provider.torlock" type="bool" label="TORLOCK" default="false" />
     <setting id="provider.torrentdownload" type="bool" label="TORRENTDOWNLOAD (Pack capable)" default="true" />
+    <setting id="provider.torrentgalaxy" type="bool" label="TORRENTGALAXY" default="false" />
     <setting id="provider.torrentproject2" type="bool" label="TORRENTPROJECT2 (Pack capable)" default="false" />
     <setting id="provider.torrentz2" type="bool" label="TORRENTZ2 (Pack capable)" default="false" />
     <setting id="provider.ytsmx" type="bool" label="YTSMX (Movies only)" default="false" />
@@ -38,6 +45,12 @@
     <setting id="provider.zilean" type="bool" label="ZILEAN (Pack capable)" default="true" />
         <setting id="zilean.url" label="zilean instance" type="enum" default="0" values="Kuu-lection|Midnightignite" subsetting="true" visible="eq(-1,true)" />
     <setting id="provider.dmm" type="bool" label="DMM (Pack capable)" default="false" />
+    <setting id="provider.annatar" type="bool" label="ANNATAR (Pack capable)" default="false" />
+        <setting id="annatar.url" type="text" label="ANNATAR url" subsetting="true" default="" visible="eq(-1,true)" />
+    <setting id="provider.jackettio" type="bool" label="JACKETTIO (Pack capable)" default="false" />
+        <setting id="jackettio.url" type="text" label="JACKETTIO url" subsetting="true" default="" visible="eq(-1,true)" />
+    <setting id="provider.stremiojackett" type="bool" label="STREMIO-JACKETT (Pack capable)" default="false" />
+        <setting id="stremiojackett.url" type="text" label="STREMIO-JACKETT url" subsetting="true" default="" visible="eq(-1,true)" />
 </category>
 
 <category label="Prowlarr/Torznab"> <!-- Indexers -->

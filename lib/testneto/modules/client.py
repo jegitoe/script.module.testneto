@@ -20,6 +20,46 @@ from urllib.error import HTTPError
 
 def request(url, close=True, redirect=True, error=False, proxy=None, post=None, headers=None, mobile=False, XHR=False, limit=None,
 					referer=None, cookie=None, compression=True, output='', timeout='30', verifySsl=True, flare=True, ignoreErrors=None, as_bytes=False):
+	result = _request_impl(url, close=close, redirect=redirect, error=error, proxy=proxy, post=post, headers=headers, mobile=mobile, XHR=XHR, limit=limit,
+					referer=referer, cookie=cookie, compression=compression, output=output, timeout=timeout, verifySsl=verifySsl, flare=flare, ignoreErrors=ignoreErrors, as_bytes=as_bytes)
+	if not result and post is None and output == '' and not as_bytes and flare:
+		if url and url.startswith('https://') and not any(x in url for x in ('localhost', '127.0.0.1', '.json', '.xml')):
+			result = _flaresolverr_request(url)
+	return result
+
+from threading import Semaphore
+_fs_semaphore = Semaphore(3) # max 3 concurrent FlareSolverr requests
+
+def _flaresolverr_request(url):
+	try:
+		from testneto.modules.control import setting
+		flaresolverr_url = setting('flaresolverr.url')
+		if not flaresolverr_url: return None
+		if not _fs_semaphore.acquire(timeout=30): return None # wait up to 30s for a slot
+		try:
+			from json import dumps as jsdumps, loads as jsloads
+			endpoint = '%s/v1' % flaresolverr_url.rstrip('/')
+			payload = jsdumps({"cmd": "request.get", "url": url, "maxTimeout": 60000}).encode('utf-8')
+			for attempt in range(2):
+				try:
+					req = urllib2.Request(endpoint, data=payload, headers={'Content-Type': 'application/json'})
+					resp = urllib2.urlopen(req, timeout=65)
+					result = jsloads(resp.read())
+					if result.get('status') == 'ok':
+						return result['solution']['response']
+				except HTTPError as e:
+					try: e.read()
+					except: pass
+				except:
+					pass
+		finally:
+			_fs_semaphore.release()
+	except:
+		pass
+	return None
+
+def _request_impl(url, close=True, redirect=True, error=False, proxy=None, post=None, headers=None, mobile=False, XHR=False, limit=None,
+					referer=None, cookie=None, compression=True, output='', timeout='30', verifySsl=True, flare=True, ignoreErrors=None, as_bytes=False):
 	try:
 		if not url: return None
 		if url.startswith('//'): url = 'http:' + url

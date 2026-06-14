@@ -1,3 +1,14 @@
+[COLOR red][B]Version 6.06[/B][/COLOR]
+- Added TorrentGalaxy provider (domain rotation).
+- Added LimeTorrents provider (domain rotation).
+- Added GloTorrents provider (domain rotation).
+- Added AniDex provider (Anime, domain rotation).
+- Added TokyoTosho provider (Anime).
+- Added Jackettio provider (Stremio addon, Pack capable, self-hosted URL).
+- Added Annatar provider (Stremio addon, Pack capable, self-hosted URL).
+- Added Stremio-Jackett provider (Stremio addon, Pack capable, self-hosted URL).
+- Added FlareSolverr integration for Cloudflare bypass. Set URL in Sources settings to unblock CF-protected sites (1337x, TorrentGalaxy, GloTorrents, PirateBay, etc.).
+
 [COLOR red][B]Version 6.05.02[/B][/COLOR]
 - ytsmx: switched base_link from yts.mx to yts.am. yts.mx no longer resolves on some networks; yts.am serves the same /api/v2/list_movies.json endpoint with identical response shape.
 - kickass2: pruned dead mirrors kickass.cm (DNS no longer resolves) and kickass.ws (Cloudflare-walled). Remaining mirrors are unchanged and the existing __get_base_url discovery continues to handle rotation.
