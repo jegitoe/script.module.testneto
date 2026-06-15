@@ -28,8 +28,20 @@ _CF_CHALLENGE_MARKERS = ('cf-browser-verification', 'challenge-platform', '__cf_
 def _looks_like_challenge(result):
 	try:
 		if not result or not isinstance(result, str): return False
-		return any(m in result[:8000] for m in _CF_CHALLENGE_MARKERS)
+		# scan a wide window, case-insensitively: some challenge/DDoS-Guard/sucuri markers sit well past
+		# the first few KB, and a too-small/case-sensitive window misses them -> no FlareSolverr fallback.
+		head = result[:65536].lower()
+		return any(m.lower() in head for m in _CF_CHALLENGE_MARKERS)
 	except: return False
+
+def _fslog(msg):
+	# FlareSolverr lifecycle log that is ALWAYS written to kodi.log, bypassing log_utils.log()'s
+	# debug.enabled gate. Without this the entire FlareSolverr path is invisible to a normal user
+	# (the recurring "set the URL but no indication it's ever reached" complaint).
+	try:
+		import xbmc
+		xbmc.log('[script.module.testneto][FlareSolverr] %s' % msg, 1) # 1 = LOGINFO (written by default)
+	except: pass
 
 def _unwrap_json_viewer(html):
 	# FlareSolverr runs headless Chromium, which renders a raw JSON/XML/text API body inside its JSON
@@ -60,12 +72,13 @@ def request(url, close=True, redirect=True, error=False, proxy=None, post=None, 
 			and not any(x in url for x in ('localhost', '127.0.0.1', '.json', '.xml')):
 		challenge = _looks_like_challenge(result)
 		if not result or challenge:
-			from testneto.modules import log_utils
-			log_utils.log('FlareSolverr fallback for %s (empty=%s, challenge=%s)' % (url, not result, challenge))
+			_fslog('fallback START for %s (direct empty=%s, challenge=%s)' % (url, not result, challenge))
 			fs = _flaresolverr_request(url)
 			if fs:
 				result = fs
-				log_utils.log('FlareSolverr returned %s bytes for %s' % (len(fs), url))
+				_fslog('OK -- got %s bytes for %s' % (len(fs), url))
+			else:
+				_fslog('FAILED -- no content returned for %s (reason logged above)' % url)
 	_debug_dump(url, result)
 	return result
 
@@ -76,21 +89,31 @@ _fs_semaphore = Semaphore(2) # concurrent FlareSolverr requests. 1 = serial: slo
 
 def _flaresolverr_request(url):
 	try:
-		from testneto.modules.control import setting
+		from testneto.modules.control import setting, addonObject
+		# Read the URL robustly. control.setting() reads a cached JSON blob (make_settings_dict) that can
+		# MISS or go STALE for flaresolverr.url (it only rebuilds on a setting-change event, and across
+		# Kodi processes the homeWindow property may be unset). Fall back to the addon's own getSetting,
+		# which always returns the saved value -- otherwise a SET url silently reads '' and FlareSolverr
+		# is never tried. strip() BEFORE the emptiness test so a whitespace-only value is also caught.
 		flaresolverr_url = setting('flaresolverr.url')
-		if not flaresolverr_url: return None
+		if not flaresolverr_url:
+			try: flaresolverr_url = addonObject.getSetting('flaresolverr.url')
+			except: flaresolverr_url = ''
+		flaresolverr_url = (flaresolverr_url or '').strip()
+		if not flaresolverr_url:
+			_fslog('SKIPPED %s -- flaresolverr.url is empty/unreadable (set it in TestNeto settings)' % url)
+			return None
 		# Tolerate a schemeless address (e.g. "192.168.1.54:8191"). Without http://,
 		# urllib treats the host as the URL scheme and fails with "unknown url type".
-		flaresolverr_url = flaresolverr_url.strip()
 		if not flaresolverr_url.startswith(('http://', 'https://')):
 			flaresolverr_url = 'http://' + flaresolverr_url
-		# Wait for a serial FlareSolverr slot. With Semaphore(1) and ~6 CF providers in a health run,
-		# a 30s wait starved late providers (apibay/glotorrents returned None). 120s lets them queue
-		# through; in FenLight the addon's own scrape timeout bounds the wait, so this is harmless there.
-		if not _fs_semaphore.acquire(timeout=120): return None
+		# Wait for a FlareSolverr slot. With ~6 CF providers in a health run a short wait starved late
+		# providers; 120s lets them queue through (in FenLight the addon's own scrape timeout bounds it).
+		if not _fs_semaphore.acquire(timeout=120):
+			_fslog('SKIPPED %s -- no free solver slot after 120s (server saturated)' % url)
+			return None
 		try:
 			from json import dumps as jsdumps, loads as jsloads
-			from testneto.modules import log_utils
 			endpoint = '%s/v1' % flaresolverr_url.rstrip('/')
 			payload = jsdumps({"cmd": "request.get", "url": url, "maxTimeout": 60000}).encode('utf-8')
 			# Single attempt on purpose. FlareSolverr failures here are dominated by "challenge solve
@@ -101,21 +124,81 @@ def _flaresolverr_request(url):
 				resp = urllib2.urlopen(req, timeout=65)
 				result = jsloads(resp.read())
 				if result.get('status') == 'ok':
-					return _unwrap_json_viewer(result['solution']['response'])
-				log_utils.log('FlareSolverr did not solve %s via %s: %s' % (url, endpoint, result.get('message')))
+					body = (result.get('solution') or {}).get('response')
+					if body: return _unwrap_json_viewer(body)
+					_fslog('reached %s but the solved response was empty for %s' % (endpoint, url))
+				else:
+					_fslog('reached %s but it DID NOT SOLVE %s: %s' % (endpoint, url, result.get('message')))
 			except HTTPError as e:
 				try: body = e.read()
 				except: body = ''
-				log_utils.log('FlareSolverr HTTP %s from %s: %s' % (getattr(e, 'code', '?'), endpoint, body))
+				_fslog('HTTP %s from %s for %s: %s' % (getattr(e, 'code', '?'), endpoint, url, str(body)[:200]))
 			except Exception as e:
-				# A misconfigured flaresolverr.url (e.g. missing http:// scheme) lands here as URLError;
-				# without this log it fails completely silently and looks like "scraping just doesn't work".
-				log_utils.log('FlareSolverr request to %s failed: %s' % (endpoint, e))
+				_fslog('CANNOT REACH %s for %s -- %s (check the server is up and this device can reach it on the LAN)' % (endpoint, url, e))
 		finally:
 			_fs_semaphore.release()
-	except:
-		pass
+	except Exception as e:
+		_fslog('unexpected error solving %s: %s' % (url, e))
 	return None
+
+def flaresolverr_selftest():
+	# User-facing diagnostic (settings button -> router action 'testFlareSolverr'). Shows the FlareSolverr
+	# URL the addon actually reads, then proves whether this device can REACH and SOLVE through it -- with a
+	# plain Kodi dialog, so the user never has to dig through kodi.log or enable debug logging.
+	import xbmcgui
+	from json import dumps as jsdumps, loads as jsloads
+	from time import time as _now
+	from testneto.modules.control import setting, addonObject
+	dialog = xbmcgui.Dialog()
+	blob_url = (setting('flaresolverr.url') or '').strip()
+	try: direct_url = (addonObject.getSetting('flaresolverr.url') or '').strip()
+	except: direct_url = ''
+	lines = ['[B]URL the addon reads:[/B]  %s' % (blob_url or '[COLOR red][EMPTY][/COLOR]')]
+	if direct_url and direct_url != blob_url:
+		lines.append('[B]Saved in settings:[/B]  %s' % direct_url)
+		lines.append('[COLOR orange]Cached value was stale -- using the saved one.[/COLOR]')
+	url = blob_url or direct_url
+	if not url:
+		lines.append('')
+		lines.append('[COLOR red]No FlareSolverr URL is set/readable, so Cloudflare providers (1337x, etc.) will always return 0.[/COLOR]')
+		dialog.ok('TestNeto - FlareSolverr Test', '\n'.join(lines))
+		return
+	if not url.startswith(('http://', 'https://')):
+		url = 'http://' + url
+		lines.append('(no http:// entered -- testing as %s)' % url)
+	endpoint = '%s/v1' % url.rstrip('/')
+	reach_ok = False
+	busy = xbmcgui.DialogBusy(); busy.create()
+	try:
+		# Stage 1 -- reachability (instant): can this device talk to FlareSolverr at all?
+		try:
+			req = urllib2.Request(endpoint, data=jsdumps({"cmd": "sessions.list"}).encode('utf-8'), headers={'Content-Type': 'application/json'})
+			jsloads(urllib2.urlopen(req, timeout=10).read())
+			reach_ok = True
+		except Exception as e:
+			lines.append('')
+			lines.append('[COLOR red]CANNOT REACH FlareSolverr at %s[/COLOR]' % endpoint)
+			lines.append('Error: %s' % e)
+			lines.append('Check: the server is running, the IP/port are correct, and THIS device can reach it on your network (same LAN / firewall).')
+		# Stage 2 -- real Cloudflare solve (only if reachable)
+		if reach_ok:
+			lines.append('')
+			lines.append('[COLOR lime]Reached FlareSolverr at %s[/COLOR]' % endpoint)
+			t0 = _now()
+			try:
+				req = urllib2.Request(endpoint, data=jsdumps({"cmd": "request.get", "url": "https://1337x.to/", "maxTimeout": 60000}).encode('utf-8'), headers={'Content-Type': 'application/json'})
+				data = jsloads(urllib2.urlopen(req, timeout=65).read())
+				dt = _now() - t0
+				if data.get('status') == 'ok':
+					body = (data.get('solution', {}) or {}).get('response', '') or ''
+					lines.append('[COLOR lime]SUCCESS -- solved a Cloudflare test page in %.0fs (%d KB). CF providers will work.[/COLOR]' % (dt, len(body) // 1024))
+				else:
+					lines.append('[COLOR orange]Reached the server, but it did not solve: %s[/COLOR]' % data.get('message'))
+			except Exception as e:
+				lines.append('[COLOR orange]Reached the server, but the test solve failed: %s[/COLOR]' % e)
+	finally:
+		busy.close()
+	dialog.ok('TestNeto - FlareSolverr Test', '\n'.join(lines))
 
 def _request_impl(url, close=True, redirect=True, error=False, proxy=None, post=None, headers=None, mobile=False, XHR=False, limit=None,
 					referer=None, cookie=None, compression=True, output='', timeout='30', verifySsl=True, flare=True, ignoreErrors=None, as_bytes=False):

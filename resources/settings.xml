@@ -12,6 +12,7 @@
     <setting type="action" label="[COLOR firebrick]-- torrent scraper Info --[/COLOR]" visible="false" action="RunPlugin(plugin://script.module.testneto/?action=ShowHelp&amp;name=torrentInfo)" />
     <setting label="Cloudflare Bypass" type="lsep" />
     <setting id="flaresolverr.url" type="text" label="FlareSolverr URL (e.g. http://localhost:8191)" default="" />
+    <setting type="action" label="Test FlareSolverr Connection" action="RunPlugin(plugin://script.module.testneto/?action=testFlareSolverr)" />
     <setting label="Websites" type="lsep" />
     <setting id="provider.1337x" type="bool" label="$NUMBER[1337]X" default="false" />
     <setting id="provider.anidex" type="bool" label="ANIDEX (Anime)" default="false" />

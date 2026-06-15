@@ -1,3 +1,10 @@
+[COLOR red][B]Version 6.08[/B][/COLOR]
+- Added a "Test FlareSolverr Connection" button in TestNeto settings: shows the URL the addon reads and whether this device can reach + solve through FlareSolverr.
+- FlareSolverr activity is now ALWAYS written to kodi.log (no need to turn on debug logging) - reached, skipped, or failed is now visible.
+- Fixed a silent failure where a set FlareSolverr URL could read as empty from a stale settings cache; the URL is now read robustly (direct fallback).
+- Hardened settings parsing/cleanup against Kodi settings-format changes (recursive, non-destructive).
+- Wider, case-insensitive Cloudflare/DDoS-Guard challenge detection.
+
 [COLOR red][B]Version 6.07[/B][/COLOR]
 - Rewrote Torrentz2 as a two-pass scraper (magnets moved to detail pages).
 - Fixed Bitsearch for the new site layout (now returns results).

@@ -129,3 +129,7 @@ elif action == 'tools_uploadLogFile':
 elif action == 'healthCheck':
 	from testneto.modules.health import testneto
 	testneto()
+
+elif action == 'testFlareSolverr':
+	from testneto.modules import client
+	client.flaresolverr_selftest()

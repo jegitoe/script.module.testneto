@@ -1,4 +1,4 @@
-<addon id="script.module.testneto" version="6.07" name="TestNeto Module" provider-name="TestNeto">
+<addon id="script.module.testneto" version="6.08" name="TestNeto Module" provider-name="TestNeto">
 	<requires>
 		<import addon="xbmc.python" version="3.0.0" />
 		<import addon="script.module.requests" />

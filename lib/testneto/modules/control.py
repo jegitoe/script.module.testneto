@@ -66,13 +66,14 @@ def make_settings_dict(): # service runs upon a setting change
 	try:
 		root = ET.parse(settingsFile).getroot()
 		settings_dict = {}
-		for item in root:
-			dict_item = {}
+		# iter('setting'), not 'for item in root': a flat-only walk silently yields an EMPTY dict if Kodi
+		# ever writes a nested/category profile settings.xml -> every setting (incl. flaresolverr.url)
+		# reads as '' with no error. strip() so a whitespace-padded value isn't treated as set.
+		for item in root.iter('setting'):
 			setting_id = item.get('id')
+			if not setting_id: continue
 			setting_value = item.text
-			if setting_value is None: setting_value = ''
-			dict_item = {setting_id: setting_value}
-			settings_dict.update(dict_item)
+			settings_dict[setting_id] = setting_value.strip() if setting_value else ''
 		homeWindow.setProperty('testneto_settings', jsdumps(settings_dict))
 		return settings_dict
 	except:
@@ -148,7 +149,7 @@ def clean_settings():
 		profile_dir = transPath(addon.getAddonInfo('profile'))
 		active_settings_xml = joinPath(addon_dir, 'resources', 'settings.xml')
 		root = ET.parse(active_settings_xml).getroot()
-		for item in root.findall(r'./category/setting'):
+		for item in root.iter('setting'): # iter (not ./category/setting) so nested ids are never lost -> never dropped from the rewrite
 			setting_id = item.get('id')
 			if setting_id:
 				active_settings.append(setting_id)
