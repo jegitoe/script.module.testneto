@@ -1,3 +1,6 @@
+[COLOR red][B]Version 6.09[/B][/COLOR]
+- Fixed the "Test FlareSolverr Connection" button throwing a module error (xbmcgui.DialogBusy is not part of Kodi's Python API; now uses the native busy dialog).
+
 [COLOR red][B]Version 6.08[/B][/COLOR]
 - Added a "Test FlareSolverr Connection" button in TestNeto settings: shows the URL the addon reads and whether this device can reach + solve through FlareSolverr.
 - FlareSolverr activity is now ALWAYS written to kodi.log (no need to turn on debug logging) - reached, skipped, or failed is now visible.

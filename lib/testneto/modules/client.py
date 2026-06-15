@@ -168,7 +168,8 @@ def flaresolverr_selftest():
 		lines.append('(no http:// entered -- testing as %s)' % url)
 	endpoint = '%s/v1' % url.rstrip('/')
 	reach_ok = False
-	busy = xbmcgui.DialogBusy(); busy.create()
+	import xbmc
+	xbmc.executebuiltin('ActivateWindow(busydialognocancel)') # native busy spinner; xbmcgui.DialogBusy is NOT in Kodi's Python API
 	try:
 		# Stage 1 -- reachability (instant): can this device talk to FlareSolverr at all?
 		try:
@@ -197,7 +198,7 @@ def flaresolverr_selftest():
 			except Exception as e:
 				lines.append('[COLOR orange]Reached the server, but the test solve failed: %s[/COLOR]' % e)
 	finally:
-		busy.close()
+		xbmc.executebuiltin('Dialog.Close(busydialognocancel)')
 	dialog.ok('TestNeto - FlareSolverr Test', '\n'.join(lines))
 
 def _request_impl(url, close=True, redirect=True, error=False, proxy=None, post=None, headers=None, mobile=False, XHR=False, limit=None,
