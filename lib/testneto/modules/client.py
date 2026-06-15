@@ -107,10 +107,11 @@ def _flaresolverr_request(url):
 		# urllib treats the host as the URL scheme and fails with "unknown url type".
 		if not flaresolverr_url.startswith(('http://', 'https://')):
 			flaresolverr_url = 'http://' + flaresolverr_url
-		# Wait for a FlareSolverr slot. With ~6 CF providers in a health run a short wait starved late
-		# providers; 120s lets them queue through (in FenLight the addon's own scrape timeout bounds it).
-		if not _fs_semaphore.acquire(timeout=120):
-			_fslog('SKIPPED %s -- no free solver slot after 120s (server saturated)' % url)
+		# Wait for a FlareSolverr slot, but cap the wait BELOW FenLight's 60s search budget so a late
+		# provider never blocks past the window (a 120s wait outlived the search and orphaned the thread).
+		# 45s lets a provider queue + still complete a ~2s solve inside 60s; past that, skip rather than hang.
+		if not _fs_semaphore.acquire(timeout=45):
+			_fslog('SKIPPED %s -- no free solver slot after 45s (server saturated)' % url)
 			return None
 		try:
 			from json import dumps as jsdumps, loads as jsloads

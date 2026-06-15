@@ -9,9 +9,11 @@ from testneto.modules.undesirables import Undesirables
 from testneto.modules.control import homeWindow, setting as getSetting, setSetting
 
 # Two-pass scrapers fetch a per-result detail page (for the magnet); when the site is Cloudflare-gated
-# each of those goes through the slow FlareSolverr solve. Without a cap one search fans out 40+ solves
-# and saturates the FlareSolverr server, hanging the scrape. Cap the fan-out to the top results.
-FLARESOLVERR_DETAIL_CAP = 20
+# each of those goes through the slow FlareSolverr solve (~2s each, served SERIALLY by the single box).
+# Without a tight cap one CF two-pass provider (e.g. limetorrents) fans out ~20 serial solves ≈ 40s and
+# blows FenLight's 60s search budget on its own. Cap the fan-out to the top-seeded results so each CF
+# two-pass provider costs ~16s, not 40s. Lowered 20 -> 8 in v6.10 after a live 60s-timeout diagnosis.
+FLARESOLVERR_DETAIL_CAP = 8
 
 def cap_detail_items(items, seeder_index=None, limit=None):
 	if limit is None: limit = FLARESOLVERR_DETAIL_CAP
