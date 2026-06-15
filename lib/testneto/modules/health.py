@@ -30,6 +30,8 @@ def get_movie_source(module):
 			if not quality in module.metrics: module.metrics['SD'] += 1
 			else: module.metrics[quality] = module.metrics.get(quality, 0) + 1
 	except Exception as e: log(str(e), 1)
+	try: log('[TESTNETO HEALTH] %-16s %3s results %7.2fs' % (module.name, len(module.results or []), module.elapsed), 1)
+	except: pass
 	return module
 
 def module_factory(modules, data=None):

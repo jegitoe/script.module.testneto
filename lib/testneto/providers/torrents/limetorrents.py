@@ -3,7 +3,7 @@
 """
 
 import re
-from urllib.parse import quote_plus, unquote_plus
+from urllib.parse import quote, quote_plus, unquote_plus
 from testneto.modules import cache
 from testneto.modules import client
 from testneto.modules import source_utils
@@ -79,7 +79,9 @@ class source:
 						link_match = re.search(r'href\s*=\s*["\'](/[^"\']*torrent[^"\']*)["\']', row, re.I)
 					if not link_match: continue
 
-					link = '%s%s' % (self.base_link, link_match.group(1))
+					# the listing href can carry literal spaces / non-ASCII (e.g. Japanese titles); urllib
+					# rejects those as InvalidURL ("can't contain control characters"), so percent-quote the path
+					link = '%s%s' % (self.base_link, quote(link_match.group(1), safe="/:@-._~!$&'()*+,;=%[]"))
 					name_match = re.findall(r'<a[^>]*>([^<]+)</a>', row, re.I)
 					name = ''
 					for n in name_match:
@@ -111,6 +113,7 @@ class source:
 				except:
 					source_utils.scraper_error('LIMETORRENTS')
 
+			self.items = source_utils.cap_detail_items(self.items, seeder_index=5) # cap two-pass FlareSolverr fan-out
 			threads = []
 			append = threads.append
 			for i in self.items:

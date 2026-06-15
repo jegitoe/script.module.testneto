@@ -61,6 +61,7 @@ class source:
 						continue
 					if link:
 						links.append(link)
+			links = source_utils.cap_detail_items(links) # cap two-pass FlareSolverr fan-out
 			threads = []
 			append = threads.append
 			for link in links:

@@ -47,6 +47,7 @@ class source:
 			results = client.request(url, timeout=5)
 			if not results: return self.sources
 			links = _LINKS.findall(results)
+			links = source_utils.cap_detail_items(links) # cap two-pass FlareSolverr fan-out
 			threads = []
 			append = threads.append
 			for link in links:
@@ -133,6 +134,7 @@ class source:
 			[i.start() for i in threads]
 			[i.join() for i in threads]
 
+			self.items = source_utils.cap_detail_items(self.items) # cap two-pass FlareSolverr fan-out
 			threads2 = []
 			append2 = threads2.append
 			for i in self.items:

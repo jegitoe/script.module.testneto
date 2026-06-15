@@ -18,40 +18,99 @@ from urllib.response import addinfourl
 from urllib.error import HTTPError
 
 
+# Markers that identify a Cloudflare/DDoS-Guard/sucuri interstitial rather than real page content.
+# Needed because a blocked site can return a *non-empty* challenge page (HTTP 200), which a bare
+# `if not result` would treat as success and so never fall through to FlareSolverr.
+_CF_CHALLENGE_MARKERS = ('cf-browser-verification', 'challenge-platform', '__cf_chl', 'cf_chl_opt',
+					'Just a moment', 'Checking your browser', 'Enable JavaScript and cookies',
+					'Attention Required! | Cloudflare', 'DDoS-Guard', 'ddos-guard', 'sucuri_cloudproxy', 'Blazingfast.io')
+
+def _looks_like_challenge(result):
+	try:
+		if not result or not isinstance(result, str): return False
+		return any(m in result[:8000] for m in _CF_CHALLENGE_MARKERS)
+	except: return False
+
+def _unwrap_json_viewer(html):
+	# FlareSolverr runs headless Chromium, which renders a raw JSON/XML/text API body inside its JSON
+	# viewer: <html><head><meta name="color-scheme" ...></head><body><pre>...real body...</pre>...
+	# Providers that fetch an API then jsloads()/parse it would choke on that HTML, so unwrap it back.
+	try:
+		if html and html.startswith('<html><head><meta name="color-scheme"') and '<pre' in html:
+			m = re.search(r'<pre[^>]*>(.*?)</pre>', html, re.DOTALL)
+			if m: return unescape(m.group(1))
+	except: pass
+	return html
+
+_DUMP_RESPONSES = False # DIAGNOSTIC: dump every client.request result to profile/response_dump.txt (set False to disable)
+def _debug_dump(url, result):
+	if not _DUMP_RESPONSES: return
+	try:
+		if not result or not isinstance(result, str): return
+		from testneto.modules.control import dataPath, joinPath
+		with open(joinPath(dataPath, 'response_dump.txt'), 'a', encoding='utf-8') as f:
+			f.write('\n\n===== %s (len=%s) =====\n%s' % (url, len(result), result[:250000]))
+	except: pass
+
 def request(url, close=True, redirect=True, error=False, proxy=None, post=None, headers=None, mobile=False, XHR=False, limit=None,
 					referer=None, cookie=None, compression=True, output='', timeout='30', verifySsl=True, flare=True, ignoreErrors=None, as_bytes=False):
 	result = _request_impl(url, close=close, redirect=redirect, error=error, proxy=proxy, post=post, headers=headers, mobile=mobile, XHR=XHR, limit=limit,
 					referer=referer, cookie=cookie, compression=compression, output=output, timeout=timeout, verifySsl=verifySsl, flare=flare, ignoreErrors=ignoreErrors, as_bytes=as_bytes)
-	if not result and post is None and output == '' and not as_bytes and flare:
-		if url and url.startswith('https://') and not any(x in url for x in ('localhost', '127.0.0.1', '.json', '.xml')):
-			result = _flaresolverr_request(url)
+	if post is None and output == '' and not as_bytes and flare and url and url.startswith('https://') \
+			and not any(x in url for x in ('localhost', '127.0.0.1', '.json', '.xml')):
+		challenge = _looks_like_challenge(result)
+		if not result or challenge:
+			from testneto.modules import log_utils
+			log_utils.log('FlareSolverr fallback for %s (empty=%s, challenge=%s)' % (url, not result, challenge))
+			fs = _flaresolverr_request(url)
+			if fs:
+				result = fs
+				log_utils.log('FlareSolverr returned %s bytes for %s' % (len(fs), url))
+	_debug_dump(url, result)
 	return result
 
 from threading import Semaphore
-_fs_semaphore = Semaphore(3) # max 3 concurrent FlareSolverr requests
+_fs_semaphore = Semaphore(2) # concurrent FlareSolverr requests. 1 = serial: slow but a single laptop
+# solves each challenge reliably (3 saturated it -> "challenge solve timeout" 500s). Raise for a faster
+# multi-core FlareSolverr; keep low for one underpowered box. TODO: expose as a setting.
 
 def _flaresolverr_request(url):
 	try:
 		from testneto.modules.control import setting
 		flaresolverr_url = setting('flaresolverr.url')
 		if not flaresolverr_url: return None
-		if not _fs_semaphore.acquire(timeout=30): return None # wait up to 30s for a slot
+		# Tolerate a schemeless address (e.g. "192.168.1.54:8191"). Without http://,
+		# urllib treats the host as the URL scheme and fails with "unknown url type".
+		flaresolverr_url = flaresolverr_url.strip()
+		if not flaresolverr_url.startswith(('http://', 'https://')):
+			flaresolverr_url = 'http://' + flaresolverr_url
+		# Wait for a serial FlareSolverr slot. With Semaphore(1) and ~6 CF providers in a health run,
+		# a 30s wait starved late providers (apibay/glotorrents returned None). 120s lets them queue
+		# through; in FenLight the addon's own scrape timeout bounds the wait, so this is harmless there.
+		if not _fs_semaphore.acquire(timeout=120): return None
 		try:
 			from json import dumps as jsdumps, loads as jsloads
+			from testneto.modules import log_utils
 			endpoint = '%s/v1' % flaresolverr_url.rstrip('/')
 			payload = jsdumps({"cmd": "request.get", "url": url, "maxTimeout": 60000}).encode('utf-8')
-			for attempt in range(2):
-				try:
-					req = urllib2.Request(endpoint, data=payload, headers={'Content-Type': 'application/json'})
-					resp = urllib2.urlopen(req, timeout=65)
-					result = jsloads(resp.read())
-					if result.get('status') == 'ok':
-						return result['solution']['response']
-				except HTTPError as e:
-					try: e.read()
-					except: pass
-				except:
-					pass
+			# Single attempt on purpose. FlareSolverr failures here are dominated by "challenge solve
+			# timeout" (HTTP 500 after 60s) and server-saturation read timeouts — retrying just doubles
+			# the wait (2x65s) per doomed request, which is what makes two-pass scrapers (1337x) hang.
+			try:
+				req = urllib2.Request(endpoint, data=payload, headers={'Content-Type': 'application/json'})
+				resp = urllib2.urlopen(req, timeout=65)
+				result = jsloads(resp.read())
+				if result.get('status') == 'ok':
+					return _unwrap_json_viewer(result['solution']['response'])
+				log_utils.log('FlareSolverr did not solve %s via %s: %s' % (url, endpoint, result.get('message')))
+			except HTTPError as e:
+				try: body = e.read()
+				except: body = ''
+				log_utils.log('FlareSolverr HTTP %s from %s: %s' % (getattr(e, 'code', '?'), endpoint, body))
+			except Exception as e:
+				# A misconfigured flaresolverr.url (e.g. missing http:// scheme) lands here as URLError;
+				# without this log it fails completely silently and looks like "scraping just doesn't work".
+				log_utils.log('FlareSolverr request to %s failed: %s' % (endpoint, e))
 		finally:
 			_fs_semaphore.release()
 	except:
@@ -153,47 +212,12 @@ def _request_impl(url, close=True, redirect=True, error=False, proxy=None, post=
 
 			if not ignore:
 				if response.code in (301, 307, 308, 503, 403): # 403:Forbidden added 3/3/21 for cloudflare, fails on bad User-Agent
-					cf_result = response.read(5242880)
-					try: encoding = response.headers["Content-Encoding"]
-					except: encoding = None
-					if encoding == 'gzip': cf_result = gzip.GzipFile(fileobj=BytesIO(cf_result)).read()
-
-					if flare and 'cloudflare' in str(response.info()).lower():
+					# Blocked (Cloudflare 403/503 etc.) -> return None so the request() wrapper retries this
+					# URL through FlareSolverr. Legacy Cloudflare cookie-solver bypass path removed.
+					if error is False:
 						from testneto.modules import log_utils
-						log_utils.log('client module calling cfscrape: url=%s' % url, level=log_utils.LOGDEBUG)
-						try:
-							from testneto.modules import cfscrape
-							if isinstance(post, dict): data = post
-							else:
-								try: data = parse_qs(post)
-								except: data = None
-							scraper = cfscrape.CloudScraper()
-							if response.code == 403: # possible bad User-Agent in headers, let cfscrape assign
-								response = scraper.request(method='GET' if post is None else 'POST', url=url, data=data, timeout=int(timeout))
-							else: response = scraper.request(method='GET' if post is None else 'POST', url=url, headers=headers, data=data, timeout=int(timeout))
-							result = response.content
-							flare = 'cloudflare' # Used below
-							try: cookies = response.request._cookies
-							except: log_utils.error()
-							if response.status_code == 403: # if cfscrape server still responds with 403
-								log_utils.log('cfscrape-Error url=(%s): %s' % (url, 'HTTP Error 403: Forbidden'), __name__, level=log_utils.LOGDEBUG)
-								log_utils.log('Headers-Used: %s' % str(headers), level=log_utils.LOGDEBUG)
-								return None
-						except:
-							log_utils.error()
-					elif 'cf-browser-verification' in str(cf_result):
-						netloc = '%s://%s' % (urlparse(url).scheme, urlparse(url).netloc)
-						ua = headers['User-Agent']
-						cf = cache.get(cfcookie().get, 168, netloc, ua, timeout)
-						headers['Cookie'] = cf
-						req = urllib2.Request(url, data=post)
-						_add_request_header(req, headers)
-						response = urllib2.urlopen(req, timeout=int(timeout))
-					else:
-						if error is False:
-							from testneto.modules import log_utils
-							log_utils.error('Request-Error url=(%s)' % url)
-							return None
+						log_utils.error('Request-Error url=(%s)' % url)
+					return None
 				else:
 					if error is False:
 						from testneto.modules import log_utils
@@ -247,25 +271,6 @@ def _request_impl(url, close=True, redirect=True, error=False, proxy=None, post=
 		if not as_bytes:
 			# result = result.decode('utf-8') # UnicodeDecodeError -> 'utf-8' codec can't decode byte 0xe5
 			result = result.decode(encoding='utf-8', errors='ignore')
-
-		if not as_bytes and 'sucuri_cloudproxy_js' in result: # who da fuck?
-			su = sucuri().get(result)
-			headers['Cookie'] = su
-			req = urllib2.Request(url, data=post)
-			_add_request_header(req, headers)
-			response = urllib2.urlopen(req, timeout=int(timeout))
-			if limit == '0': result = response.read(224 * 1024)
-			elif limit is not None: result = response.read(int(limit) * 1024)
-			else: result = response.read(5242880)
-			try: encoding = response.headers["Content-Encoding"]
-			except: encoding = None
-			if encoding == 'gzip': result = gzip.GzipFile(fileobj=BytesIO(result)).read()
-
-		if not as_bytes and 'Blazingfast.io' in result and 'xhr.open' in result: # who da fuck?
-			netloc = '%s://%s' % (urlparse(url).scheme, urlparse(url).netloc)
-			ua = headers['User-Agent']
-			headers['Cookie'] = cache.get(bfcookie().get, 168, netloc, ua, timeout)
-			result = _basic_request(url, headers=headers, post=post, method='POST', timeout=timeout, limit=limit)
 
 		if output == 'extended':
 			try:
@@ -391,143 +396,3 @@ def randomagent():
 
 def agent():
 	return 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.123 Safari/537.36' # works on glodls
-
-class cfcookie:
-	def __init__(self):
-		self.cookie = None
-
-	def get(self, netloc, ua, timeout):
-		from threading import Thread
-		threads = []
-		for i in list(range(0, 15)):
-			threads.append(Thread(target=self.get_cookie, args=(netloc, ua, timeout)))
-		[i.start() for i in threads]
-		for i in list(range(0, 30)):
-			if self.cookie is not None: return self.cookie
-			sleep(1)
-
-	def get_cookie(self, netloc, ua, timeout):
-		try:
-			headers = {'User-Agent': ua}
-			req = urllib2.Request(netloc)
-			_add_request_header(req, headers)
-
-			try: response = urllib2.urlopen(req, timeout=int(timeout))
-			except HTTPError as response:
-				result = response.read(5242880)
-				try: encoding = response.headers["Content-Encoding"]
-				except: encoding = None
-				if encoding == 'gzip': result = gzip.GzipFile(fileobj=BytesIO(result)).read()
-
-			jschl = re.findall(r'name\s*=\s*["\']jschl_vc["\']\s*value\s*=\s*["\'](.+?)["\']/>', result, re.I)[0]
-			init = re.findall(r'setTimeout\(function\(\){\s*.*?.*:(.*?)};', result, re.I)[-1]
-			builder = re.findall(r"challenge-form\'\);\s*(.*)a.v", result, re.I)[0]
-			decryptVal = self.parseJSString(init)
-			lines = builder.split(';')
-
-			for line in lines:
-				if len(line) > 0 and '=' in line:
-					sections = line.split('=')
-					line_val = self.parseJSString(sections[1])
-					decryptVal = int(eval(str(decryptVal) + sections[0][-1] + str(line_val)))
-
-			answer = decryptVal + len(urlparse(netloc).netloc)
-			query = '%s/cdn-cgi/l/chk_jschl?jschl_vc=%s&jschl_answer=%s' % (netloc, jschl, answer)
-
-			if 'type="hidden" name="pass"' in result:
-				passval = re.findall(r'name\s*=\s*["\']pass["\']\s*value\s*=\s*["\'](.*?)["\']', result, re.I)[0]
-				query = '%s/cdn-cgi/l/chk_jschl?pass=%s&jschl_vc=%s&jschl_answer=%s' % (netloc, quote_plus(passval), jschl, answer)
-				sleep(6)
-
-			cookies = cookiejar.LWPCookieJar()
-			handlers = [urllib2.HTTPHandler(), urllib2.HTTPSHandler(), urllib2.HTTPCookieProcessor(cookies)]
-			opener = urllib2.build_opener(*handlers)
-			opener = urllib2.install_opener(opener)
-			try:
-				req = urllib2.Request(query)
-				_add_request_header(req, headers)
-				response = urllib2.urlopen(req, timeout=int(timeout))
-			except: pass
-			cookie = '; '.join(['%s=%s' % (i.name, i.value) for i in cookies])
-			if 'cf_clearance' in cookie: self.cookie = cookie
-		except:
-			from testneto.modules import log_utils
-			log_utils.error()
-
-	def parseJSString(self, s):
-		try:
-			offset = 1 if s[0] == '+' else 0
-			val = int(eval(s.replace('!+[]', '1').replace('!![]', '1').replace('[]', '0').replace('(', 'str(')[offset:]))
-			return val
-		except:
-			from testneto.modules import log_utils
-			log_utils.error()
-
-
-class bfcookie:
-	def __init__(self):
-		self.COOKIE_NAME = 'BLAZINGFAST-WEB-PROTECT'
-
-	def get(self, netloc, ua, timeout):
-		try:
-			headers = {'User-Agent': ua, 'Referer': netloc}
-			result = _basic_request(netloc, headers=headers, timeout=timeout)
-			match = re.findall(r'xhr\.open\("GET","([^,]+),', result, re.I)
-			if not match: return False
-			url_Parts = match[0].split('"')
-			url_Parts[1] = '1680'
-			url = urljoin(netloc, ''.join(url_Parts))
-			match = re.findall(r'rid\s*?=\s*?([0-9a-zA-Z]+)', url_Parts[0])
-			if not match: return False
-			headers['Cookie'] = 'rcksid=%s' % match[0]
-			result = _basic_request(url, headers=headers, timeout=timeout)
-			return self.getCookieString(result, headers['Cookie'])
-		except:
-			from testneto.modules import log_utils
-			log_utils.error()
-
-	# not very robust but lazieness...
-	def getCookieString(self, content, rcksid):
-		vars = re.findall(r'toNumbers\("([^"]+)"', content)
-		value = self._decrypt(vars[2], vars[0], vars[1])
-		cookie = "%s=%s;%s" % (self.COOKIE_NAME, value, rcksid)
-		return cookie
-
-	def _decrypt(self, msg, key, iv):
-		from binascii import unhexlify, hexlify
-		import pyaes
-		msg = unhexlify(msg)
-		key = unhexlify(key)
-		iv = unhexlify(iv)
-		if len(iv) != 16: return False
-		decrypter = pyaes.Decrypter(pyaes.AESModeOfOperationCBC(key, iv))
-		plain_text = decrypter.feed(msg)
-		plain_text += decrypter.feed()
-		f = hexlify(plain_text)
-		return f
-
-
-class sucuri:
-	def __init__(self):
-		self.cookie = None
-
-	def get(self, result):
-		from base64 import b64decode
-		try:
-			s = re.compile(r"S\s*=\s*'([^']+)").findall(result)[0]
-			s = b64decode(s)
-			s = s.replace(' ', '')
-			s = re.sub(r'String\.fromCharCode\(([^)]+)\)', r'chr(\1)', s)
-			s = re.sub(r'\.slice\((\d+),(\d+)\)', r'[\1:\2]', s)
-			s = re.sub(r'\.charAt\(([^)]+)\)', r'[\1]', s)
-			s = re.sub(r'\.substr\((\d+),(\d+)\)', r'[\1:\1+\2]', s)
-			s = re.sub(r';location.reload\(\);', '', s)
-			s = re.sub(r'\n', '', s)
-			s = re.sub(r'document\.cookie', 'cookie', s)
-			cookie = '' ; exec(s)
-			self.cookie = re.compile(r'([^=]+)=(.*)').findall(cookie)[0]
-			self.cookie = '%s=%s' % (self.cookie[0], self.cookie[1])
-			return self.cookie
-		except:
-			from testneto.modules import log_utils
-			log_utils.error()

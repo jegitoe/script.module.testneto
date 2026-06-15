@@ -94,7 +94,9 @@ class source:
 				url = unquote_plus(columns[1]).replace('&amp;', '&')
 				try: url = re.search(r'(magnet:.+?)&tr=', url, re.I).group(1).replace(' ', '.')
 				except: continue
-				hash = re.search(r'btih:(.*?)&', url, re.I).group(1)
+				hash = re.search(r'btih:([^&]+)', url, re.I)
+				if not hash: continue
+				hash = hash.group(1)
 				name = source_utils.clean_name(unquote_plus(url.split('&dn=')[1])) # some links on kickass dbl encoded
 
 				if not source_utils.check_title(self.title, self.aliases, name, self.hdlr, self.year): continue
@@ -178,7 +180,9 @@ class source:
 				try: url = re.search(r'(magnet:.+?)&tr=', url, re.I).group(1).replace(' ', '.')
 				except: continue
 				
-				hash = re.search(r'btih:(.*?)&', url, re.I).group(1)
+				hash = re.search(r'btih:([^&]+)', url, re.I)
+				if not hash: continue
+				hash = hash.group(1)
 				name = source_utils.clean_name(unquote_plus(url.split('&dn=')[1])) # some links on kickass dbl encoded
 
 				episode_start, episode_end = 0, 0

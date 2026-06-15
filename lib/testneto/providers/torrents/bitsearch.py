@@ -23,6 +23,23 @@ class source:
 		self.search_link = '/search?q=%s&limit=50&sort=size'
 		self.min_seeders = 0
 
+	def _parse_card(self, row):
+		# bitsearch.to was redesigned (Tailwind layout). Each result card holds a self-contained
+		# magnet link, a /torrent/<id> title link, a seeders count (fa-arrow-up) and a size (fa-download).
+		url = re.search(r'href\s*=\s*["\'](magnet:\?xt[^"\']+)["\']', row, re.I).group(1)
+		url = unquote_plus(url).replace('&amp;', '&').replace('&#x3D;', '=').replace('&#x3d;', '=')
+		url = re.sub(r'(&tr=.+)&dn=', '&dn=', url).replace(' ', '.')
+		hash = re.search(r'btih:(.*?)&', url, re.I).group(1)
+		_n = re.search(r'<a[^>]+href\s*=\s*["\']/torrent/[^"\']+["\'][^>]*>(.*?)</a>', row, re.DOTALL | re.I)
+		name = source_utils.clean_name(re.sub(r'<.*?>', '', _n.group(1)).strip() if _n else url.split('&dn=')[1])
+		try:
+			seeders = int(re.search(r'fa-arrow-up.*?<span[^>]*>\s*([\d,]+)\s*</span>', row, re.DOTALL | re.I).group(1).replace(',', ''))
+		except: seeders = 0
+		try:
+			size = re.search(r'fa-download.*?<span>\s*([\d.,]+\s*(?:[KMGT]i?B))\s*</span>', row, re.DOTALL | re.I).group(1)
+		except: size = None
+		return url, hash, name, seeders, size
+
 	def sources(self, data, hostDict):
 		self.sources = []
 		if not data: return self.sources
@@ -42,17 +59,8 @@ class source:
 			self.check_foreign_audio = source_utils.check_foreign_audio()
 
 			query = '%s %s' % (re.sub(r'[^A-Za-z0-9\s\.-]+', '', self.title), self.hdlr)
-#			urls = []
 			url = '%s%s' % (self.base_link, self.search_link % quote_plus(query))
-#			urls.append(url)
-#			urls.append(url + '&page2')
-			# log_utils.log('urls = %s' % urls)
-#			threads = []
-#			append = threads.append
-#			for url in urls:
-#				append(workers.Thread(self.get_sources, url))
-#			[i.start() for i in threads]
-#			[i.join() for i in threads]
+			# log_utils.log('url = %s' % url)
 			self.get_sources(url)
 			return self.sources
 		except:
@@ -62,8 +70,8 @@ class source:
 	def get_sources(self, url):
 		try:
 			results = client.request(url, timeout=7)
-			if not results or 'card search-result my-2' not in results: return
-			rows = client.parseDOM(results, 'li', attrs={'class': 'card search-result my-2'})
+			if not results or 'magnet:' not in results: return
+			rows = re.split(r'<h3\b', results)[1:] # each result card begins at its title <h3>
 		except:
 			source_utils.scraper_error('BITSEARCH')
 			return
@@ -71,13 +79,7 @@ class source:
 		for row in rows:
 			try:
 				if 'magnet:' not in row: continue
-				columns = re.findall(r'<div.*?>(.*?)</div>', row, re.DOTALL)
-				magnet_index = len(columns)-1 # likes might be added so magnet is in last index
-				url = re.search(r'href\s*=\s*["\'](magnet:.+?)["\']', columns[magnet_index], re.I).group(1)
-				url = unquote_plus(url).replace('&amp;', '&').replace('&#x3D;', '=')
-				url = re.sub(r'(&tr=.+)&dn=', '&dn=', url).replace(' ', '.') # some links on bitsearch &tr= before &dn=
-				hash = re.search(r'btih:(.*?)&', url, re.I).group(1)
-				name = source_utils.clean_name(url.split('&dn=')[1])
+				url, hash, name, seeders, size = self._parse_card(row)
 
 				if not source_utils.check_title(self.title, self.aliases, name, self.hdlr, self.year): continue
 				name_info = source_utils.info_from_name(name, self.title, self.year, self.hdlr, self.episode_title)
@@ -89,16 +91,10 @@ class source:
 					name_lower = name.lower()
 					if any(re.search(item, name_lower) for item in ep_strings): continue
 
-				try:
-					seeders = re.search(r'>([0-9]+|[0-9]+,[0-9]+|[0-9]+\.[0-9]+K)<', columns[2], re.S | re.I).group(1)
-					if 'K' in seeders: seeders = float(seeders.rstrip('K')) * 1000
-					seeders = int(seeders)
-					if self.min_seeders > seeders: continue
-				except: seeders = 0
+				if self.min_seeders > seeders: continue
 
 				quality, info = source_utils.get_release_quality(name_info, url)
 				try:
-					size = re.search(r'>(.*?)$', columns[1]).group(1).replace(',', '')
 					dsize, isize = source_utils._size(size)
 					info.insert(0, isize)
 				except: dsize = 0
@@ -151,8 +147,8 @@ class source:
 	def get_sources_packs(self, link):
 		try:
 			results = client.request(link, timeout=7)
-			if not results or 'card search-result my-2' not in results: return
-			rows = client.parseDOM(results, 'li', attrs={'class': 'card search-result my-2'})
+			if not results or 'magnet:' not in results: return
+			rows = re.split(r'<h3\b', results)[1:]
 		except:
 			source_utils.scraper_error('BITSEARCH')
 			return
@@ -160,13 +156,7 @@ class source:
 		for row in rows:
 			try:
 				if 'magnet:' not in row: continue
-				columns = re.findall(r'<div.*?>(.*?)</div>', row, re.DOTALL)
-				magnet_index = len(columns)-1 # likes might be added so magnet is in last index
-				url = re.search(r'href\s*=\s*["\'](magnet:.+?)["\']', columns[magnet_index], re.I).group(1)
-				url = unquote_plus(url).replace('&amp;', '&').replace('&#x3D;', '=')
-				url = re.sub(r'(&tr=.+)&dn=', '&dn=', url).replace(' ', '.') # some links on bitsearch &tr= before &dn=
-				hash = re.search(r'btih:(.*?)&', url, re.I).group(1)
-				name = source_utils.clean_name(url.split('&dn=')[1])
+				url, hash, name, seeders, size = self._parse_card(row)
 
 				episode_start, episode_end = 0, 0
 				if not self.search_series:
@@ -186,16 +176,10 @@ class source:
 				if source_utils.remove_lang(name_info, self.check_foreign_audio): continue
 				if self.undesirables and source_utils.remove_undesirables(name_info, self.undesirables): continue
 
-				try:
-					seeders = re.search(r'>([0-9]+|[0-9]+,[0-9]+|[0-9]+\.[0-9]+K)<', columns[2], re.S | re.I).group(1)
-					if 'K' in seeders: seeders = float(seeders.rstrip('K')) * 1000
-					seeders = int(seeders)
-					if self.min_seeders > seeders: continue
-				except: seeders = 0
+				if self.min_seeders > seeders: continue
 
 				quality, info = source_utils.get_release_quality(name_info, url)
 				try:
-					size = re.search(r'>(.*?)$', columns[1]).group(1).replace(',', '')
 					dsize, isize = source_utils._size(size)
 					info.insert(0, isize)
 				except: dsize = 0

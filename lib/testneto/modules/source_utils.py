@@ -8,6 +8,19 @@ from testneto.modules import cleantitle
 from testneto.modules.undesirables import Undesirables
 from testneto.modules.control import homeWindow, setting as getSetting, setSetting
 
+# Two-pass scrapers fetch a per-result detail page (for the magnet); when the site is Cloudflare-gated
+# each of those goes through the slow FlareSolverr solve. Without a cap one search fans out 40+ solves
+# and saturates the FlareSolverr server, hanging the scrape. Cap the fan-out to the top results.
+FLARESOLVERR_DETAIL_CAP = 20
+
+def cap_detail_items(items, seeder_index=None, limit=None):
+	if limit is None: limit = FLARESOLVERR_DETAIL_CAP
+	try:
+		if seeder_index is not None:
+			items = sorted(items, key=lambda x: int(x[seeder_index]), reverse=True)
+	except: pass
+	return items[:limit]
+
 
 RES_4K = ('2160', '216o', '.4k', 'ultrahd', 'ultra.hd', '.uhd.')
 RES_1080 = ('1080', '1o8o', '108o', '1o80', '.fhd.')

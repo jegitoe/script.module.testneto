@@ -1,3 +1,12 @@
+[COLOR red][B]Version 6.07[/B][/COLOR]
+- Rewrote Torrentz2 as a two-pass scraper (magnets moved to detail pages).
+- Fixed Bitsearch for the new site layout (now returns results).
+- Fixed LimeTorrents detail-URL encoding (spaces / non-ASCII titles).
+- Hardened Knaben magnet-hash extraction.
+- Improved FlareSolverr reliability (longer queue wait; 2 concurrent solves).
+- De-duplicated 1337x detail-page fetches (fewer requests, lower ban risk).
+- Categorised dead/unusable providers (TorrentGalaxy, GloTorrents, AniDex, Torlock).
+
 [COLOR red][B]Version 6.06[/B][/COLOR]
 - Added TorrentGalaxy provider (domain rotation).
 - Added LimeTorrents provider (domain rotation).

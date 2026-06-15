@@ -59,6 +59,11 @@ class source:
 			[i.start() for i in threads]
 			[i.join() for i in threads]
 
+			# dedup by detail link first: page 1 + page 2 overlap for small result sets, and each detail
+			# page is a costly FlareSolverr solve — fetching the same one twice doubles the per-site burst
+			seen = set()
+			self.items = [it for it in self.items if not (it[2] in seen or seen.add(it[2]))]
+			self.items = source_utils.cap_detail_items(self.items, seeder_index=5) # cap two-pass FlareSolverr fan-out
 			threads2 = []
 			append2 = threads2.append
 			for i in self.items:
@@ -117,6 +122,7 @@ class source:
 			if item[3] != '0': info.insert(0, item[3])
 			info = ' | '.join(info)
 			data = client.request(item[2], timeout=7)
+			if not data: return
 			url = re.search(r'href\s*=\s*["\'](magnet:.+?)["\']', data, re.I).group(1)
 			url = unquote_plus(url).replace('&amp;', '&').split('&tr')[0].replace(' ', '.')
 			hash = re.search(r'btih:(.*?)&', url, re.I).group(1)
